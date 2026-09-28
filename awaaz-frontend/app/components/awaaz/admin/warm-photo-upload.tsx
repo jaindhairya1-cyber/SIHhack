@@ -8,47 +8,48 @@ export function WarmPhotoUpload({
   photos,
   originalPhoto,
   onUpload,
+  onUploadFile,
   readOnly = false,
 }: {
   photos: PhotoEvidence[]
-  originalPhoto?: string // base64 of citizen's original complaint photo
+  originalPhoto?: string
   onUpload?: (photo: PhotoEvidence) => void
+  onUploadFile?: (file: File) => Promise<void>
   readOnly?: boolean
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file || !onUpload) return
+    if (!file) return
 
+    setErrorMsg(null)
     setUploading(true)
-    const reader = new FileReader()
-    reader.onload = () => {
-      const url = reader.result as string
 
-      // Mock AI comparison
-      const confidence = Math.floor(60 + Math.random() * 35) // 60-95%
-      const match = confidence > 70
-      const aiVerdict = {
-        match,
-        confidence,
-        suggestion: match
-          ? 'Issue appears resolved based on photo comparison.'
-          : 'Photo does not clearly show resolution. Manual review needed.',
+    try {
+      if (onUploadFile) {
+        await onUploadFile(file)
+      } else if (onUpload) {
+        const reader = new FileReader()
+        reader.onload = () => {
+          const url = reader.result as string
+          const photo: PhotoEvidence = {
+            url,
+            timestamp: new Date().toISOString(),
+            uploadedBy: 'Staff Officer',
+          }
+          onUpload(photo)
+        }
+        reader.readAsDataURL(file)
       }
-
-      const photo: PhotoEvidence = {
-        url,
-        timestamp: new Date().toISOString(),
-        uploadedBy: 'Field Worker',
-        aiVerdict,
-      }
-      onUpload(photo)
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to upload photo')
+    } finally {
       setUploading(false)
+      e.target.value = ''
     }
-    reader.readAsDataURL(file)
-    e.target.value = ''
   }
 
   return (
@@ -65,7 +66,14 @@ export function WarmPhotoUpload({
           <p className="text-xs text-gray-500 font-medium">
             {uploading ? 'Uploading...' : 'Click or drag photo to upload'}
           </p>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
+          <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleFileChange} />
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-2 rounded-lg bg-red-50 text-red-700 text-xs flex items-center gap-1.5 border border-red-200">
+          <AlertTriangle size={14} />
+          <span>{errorMsg}</span>
         </div>
       )}
 

@@ -1,22 +1,35 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Bell, Search, Mic, CheckCircle2, Clock, X, FileText, ChevronRight, ArrowRight, Globe } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { BottomNav } from '@/components/awaaz/bottom-nav'
 import { useComplaints, type ComplaintItem } from '@/lib/complaint-store'
+import { api } from '@/lib/api'
 
 export function WarmHome() {
   const router = useRouter()
   const { complaints } = useComplaints()
 
   const [showNotifications, setShowNotifications] = useState(false)
-  const [selectedNotification, setSelectedNotification] = useState<boolean>(false)
+  const [notifications, setNotifications] = useState<any[]>([])
+  const [selectedNotification, setSelectedNotification] = useState<any | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [showLangMenu, setShowLangMenu] = useState(false)
   const [selectedLang, setSelectedLang] = useState('English')
   const LANGUAGES = ['English', 'हिन्दी', 'मराठी', 'తెలుగు', 'தமிழ்', 'বাংলা']
+
+  useEffect(() => {
+    api.get<any>('/api/notifications')
+      .then((res) => {
+        const notifs = res.notifications || res.data?.notifications || res.data
+        if (Array.isArray(notifs)) {
+          setNotifications(notifs)
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   // ── Derived counts (live from store) ──────────────────────────────────────
   const activeComplaints = complaints.filter((c) => c.status === 'Pending')
@@ -35,7 +48,6 @@ export function WarmHome() {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
-    // Results already shown below — no extra action needed
   }
 
   return (
@@ -84,25 +96,42 @@ export function WarmHome() {
                 className="w-10 h-10 rounded-full bg-awaaz-surface/20 flex items-center justify-center hover:bg-awaaz-surface/30 transition-colors relative"
               >
                 <Bell size={20} />
-                <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-awaaz-orange rounded-full ring-2 ring-awaaz-teal"></span>
+                {notifications.length > 0 && (
+                  <span className="absolute top-2 right-2 w-2.5 h-2.5 bg-awaaz-orange rounded-full ring-2 ring-awaaz-teal"></span>
+                )}
               </button>
 
               {showNotifications && (
                 <div className="absolute right-0 top-12 w-72 bg-white text-gray-900 rounded-2xl shadow-xl border border-awaaz-line p-4 z-50 animate-in fade-in slide-in-from-top-2">
                   <div className="flex items-center justify-between mb-2 pb-2 border-b border-gray-100">
                     <h4 className="font-bold text-sm">Notifications</h4>
-                    <span className="text-[10px] bg-awaaz-orange/10 text-awaaz-orange px-2 py-0.5 rounded-full font-bold">1 New</span>
+                    <span className="text-[10px] bg-awaaz-orange/10 text-awaaz-orange px-2 py-0.5 rounded-full font-bold">
+                      {notifications.length} Alerts
+                    </span>
                   </div>
-                  <div className="space-y-2">
-                    <div
-                      onClick={() => setSelectedNotification(true)}
-                      className="p-3 bg-awaaz-cream rounded-xl text-xs cursor-pointer hover:bg-amber-100/60 transition-colors border border-awaaz-line"
-                    >
-                      <p className="font-bold text-gray-900 flex items-center gap-1.5">
-                        <FileText size={14} className="text-awaaz-teal" /> Complaint Resolved
-                      </p>
-                      <p className="text-awaaz-muted mt-1">Tap to view street light issue #AWAZ-7420 details...</p>
-                    </div>
+                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                    {notifications.length > 0 ? (
+                      notifications.map((n: any) => (
+                        <div
+                          key={n.id}
+                          onClick={() => {
+                            setSelectedNotification(n)
+                            setShowNotifications(false)
+                          }}
+                          className="p-3 bg-awaaz-cream rounded-xl text-xs cursor-pointer hover:bg-amber-100/60 transition-colors border border-awaaz-line"
+                        >
+                          <p className="font-bold text-gray-900 flex items-center gap-1.5">
+                            <FileText size={14} className="text-awaaz-teal" /> {n.title || 'Complaint Update'}
+                          </p>
+                          <p className="text-awaaz-muted mt-1">{n.message}</p>
+                          {n.complaint_number && (
+                            <p className="text-[10px] text-awaaz-teal font-mono mt-0.5 font-bold">#{n.complaint_number}</p>
+                          )}
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-xs text-gray-400 p-2 text-center">No notifications at this time.</p>
+                    )}
                   </div>
                 </div>
               )}
@@ -228,12 +257,12 @@ export function WarmHome() {
           </div>
         </div>
 
-        {/* ── Notification Detail Modal (unchanged) ──────────────────── */}
+        {/* ── Notification Detail Modal ────────────────────────────── */}
         {selectedNotification && (
           <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
             <div className="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl relative animate-in zoom-in-95">
               <button
-                onClick={() => setSelectedNotification(false)}
+                onClick={() => setSelectedNotification(null)}
                 className="absolute right-4 top-4 text-gray-400 hover:text-gray-600 bg-gray-100 p-1.5 rounded-full"
               >
                 <X size={18} />
@@ -244,33 +273,37 @@ export function WarmHome() {
                   <CheckCircle2 size={24} />
                 </div>
                 <div>
-                  <h3 className="font-bold text-gray-900">Street Light Fixed</h3>
-                  <p className="text-xs text-gray-500">Ticket ID: #AWAZ-7420</p>
+                  <h3 className="font-bold text-gray-900">{selectedNotification.title || 'Complaint Update'}</h3>
+                  <p className="text-xs text-gray-500">
+                    {selectedNotification.complaint_number ? `Ticket ID: #${selectedNotification.complaint_number}` : 'Awaaz Notification'}
+                  </p>
                 </div>
               </div>
 
               <div className="space-y-3 text-sm bg-gray-50 p-4 rounded-2xl border border-gray-100 mb-6">
-                <div className="flex justify-between">
-                  <span className="text-gray-500">Department</span>
-                  <span className="font-semibold text-gray-900">Electrical Dept</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-500">Resolved On</span>
-                  <span className="font-semibold text-gray-900">20 Jan 2026</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-500">Status</span>
-                  <span className="font-semibold text-green-600 bg-green-50 px-2 py-0.5 rounded-md">Closed</span>
-                </div>
+                <p className="text-xs text-gray-700 leading-relaxed">{selectedNotification.message}</p>
+                {selectedNotification.created_at && (
+                  <div className="flex justify-between pt-2 border-t border-gray-200">
+                    <span className="text-gray-500 text-xs">Date</span>
+                    <span className="font-semibold text-gray-900 text-xs">
+                      {new Date(selectedNotification.created_at).toLocaleDateString('en-IN')}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              <Link
-                href="/awaaz/tracking?id=AWZ-2K5-7420"
-                onClick={() => setSelectedNotification(false)}
-                className="w-full flex items-center justify-center gap-2 py-3 bg-awaaz-teal text-white rounded-xl font-bold shadow-md hover:bg-opacity-90"
-              >
-                View in Tracking <ChevronRight size={16} />
-              </Link>
+              {(selectedNotification.complaint_number || selectedNotification.complaint_id) && (
+                <button
+                  onClick={() => {
+                    const ticketId = selectedNotification.complaint_number || selectedNotification.complaint_id
+                    setSelectedNotification(null)
+                    router.push(`/awaaz/tracking?id=${ticketId}`)
+                  }}
+                  className="w-full flex items-center justify-center gap-2 py-3 bg-awaaz-teal text-white rounded-xl font-bold shadow-md hover:bg-opacity-90"
+                >
+                  View in Tracking <ChevronRight size={16} />
+                </button>
+              )}
             </div>
           </div>
         )}

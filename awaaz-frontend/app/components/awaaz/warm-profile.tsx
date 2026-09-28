@@ -1,30 +1,59 @@
 'use client'
 
-import { User, MapPin, Phone, LogOut, FileText, ChevronRight } from 'lucide-react'
+import { User as UserIcon, MapPin, Phone, LogOut, FileText, ChevronRight, ArrowLeft, Mail } from 'lucide-react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { BottomNav } from './bottom-nav'
+import { useAuth } from '@/lib/auth-store'
+import { useComplaints } from '@/lib/complaint-store'
 
 export function WarmProfile() {
-  const router = useRouter()
+  const { user, logout } = useAuth()
+  const { complaints } = useComplaints()
 
-  const handleLogout = () => {
-    router.push('/login')
+  const handleLogout = async () => {
+    await logout()
   }
+
+  const name = user?.name || 'Citizen'
+  const initials = name
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2) || 'C'
+
+  const phone = user?.phone ? `+91 ${user.phone}` : 'Phone Not Linked'
+  const email = user?.email || null
+  const location = user?.ward_zone || 'Not specified'
+  const roleDisplay = user?.role ? `${user.role.toUpperCase()} ACCOUNT` : 'CITIZEN ACCOUNT'
+
+  const totalRaised = complaints.length
+  const totalResolved = complaints.filter(
+    (c) => c.workflowStatus === 'completed' || c.workflowStatus === 'closed'
+  ).length
 
   return (
     <div className="min-h-screen bg-gray-50 flex justify-center font-sans">
       <div className="w-full max-w-md bg-awaaz-cream min-h-screen relative shadow-xl pb-24 overflow-x-hidden">
         
         {/* Profile Header */}
-        <div className="bg-awaaz-teal text-awaaz-surface p-6 pt-12 rounded-b-[2.5rem] shadow-sm">
+        <div className="bg-awaaz-teal text-awaaz-surface p-6 pt-12 rounded-b-[2.5rem] shadow-sm"> 
+          <Link
+             href="/"
+             aria-label="Go back"
+             className="flex h-9 w-9 items-center justify-center rounded-full bg-awaaz-surface/25 mb-4"
+          >
+             <ArrowLeft className="h-5 w-5" />
+          </Link>
+
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 bg-awaaz-surface text-awaaz-teal rounded-full flex items-center justify-center text-2xl font-bold shadow-inner">
-              RA
+              {initials}
             </div>
             <div>
-              <h1 className="text-2xl font-bold">Rahul Agarwal</h1>
+              <h1 className="text-2xl font-bold">{name}</h1>
               <p className="opacity-90 flex items-center gap-1 text-sm mt-1">
-                <MapPin size={14} /> Indore, Madhya Pradesh
+                <MapPin size={14} /> {location}
               </p>
             </div>
           </div>
@@ -37,11 +66,17 @@ export function WarmProfile() {
           <div className="bg-awaaz-surface p-4 rounded-2xl border border-awaaz-line shadow-sm space-y-4">
             <div className="flex items-center gap-3 text-awaaz-muted">
               <Phone size={18} />
-              <span className="text-gray-900 font-medium">+91 98765 43210</span>
+              <span className="text-gray-900 font-medium">{phone}</span>
             </div>
+            {email && (
+              <div className="flex items-center gap-3 text-awaaz-muted pt-3 border-t border-awaaz-line">
+                <Mail size={18} />
+                <span className="text-gray-900 font-medium">{email}</span>
+              </div>
+            )}
             <div className="flex items-center gap-3 text-awaaz-muted pt-3 border-t border-awaaz-line">
-              <User size={18} />
-              <span className="text-gray-900 font-medium">Citizen Account</span>
+              <UserIcon size={18} />
+              <span className="text-gray-900 font-medium">{roleDisplay}</span>
             </div>
           </div>
 
@@ -56,7 +91,9 @@ export function WarmProfile() {
                   </div>
                   <div>
                     <p className="font-bold text-gray-900">Total Complaints</p>
-                    <p className="text-sm text-awaaz-muted">3 Raised, 2 Resolved</p>
+                    <p className="text-sm text-awaaz-muted">
+                      {totalRaised} Raised, {totalResolved} Resolved
+                    </p>
                   </div>
                 </div>
                 <ChevronRight size={20} className="text-awaaz-muted" />
@@ -73,6 +110,7 @@ export function WarmProfile() {
             Log Out
           </button>
         </div>
+        <BottomNav active="profile" />
         
       </div>
     </div>

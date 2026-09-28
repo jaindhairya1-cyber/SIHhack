@@ -6,8 +6,6 @@ import { ArrowLeft, Bot, Mic, Keyboard, Paperclip, CheckCircle2, Send, X, Image,
 import { BottomNav } from "./bottom-nav"
 import {
   useComplaints,
-  generateTicketId,
-  formatDate,
   type AttachmentItem,
 } from "@/lib/complaint-store"
 import { Droplet } from "lucide-react"
@@ -55,9 +53,18 @@ declare global {
   }
 }
 
+import {
+  createInitialConversation,
+  processConversationTurn,
+  type ConversationContext,
+  type ConversationState,
+  type ComplaintDraft
+} from "@/lib/conversation-machine"
+
 // ─── Component ────────────────────────────────────────────────────────────────
 export function WarmChat() {
-  const { addComplaint } = useComplaints()
+  const { addComplaint, uploadEvidence } = useComplaints()
+  const [rawFiles, setRawFiles] = useState<File[]>([])
 
   const [messages, setMessages] = useState<Message[]>([
     { id: 1, from: "ai", text: "Namaste! Apna problem record karein. Voice ya text mein bol sakte hain." },
@@ -67,7 +74,7 @@ export function WarmChat() {
   const [typedText, setTypedText] = useState("")
   const [attachments, setAttachments] = useState<AttachmentItem[]>([])
   const [submitted, setSubmitted] = useState(false)
-  const [transcript, setTranscript] = useState("")    // accumulates full complaint text
+  const [conversationContext, setConversationContext] = useState<ConversationContext>(createInitialConversation())
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<ISpeechRecognition | null>(null)
@@ -93,6 +100,35 @@ export function WarmChat() {
     ])
   }
 
+  // ── User Input Processor via State Machine ───────────────────────────────
+  function handleUserInput(input: string, meta?: string) {
+    const text = input.trim()
+    if (!text) return
+
+    addMsg("user", text, meta)
+    setTypedText("")
+
+    // Process through conversation state machine with latest attached files count
+    const result = processConversationTurn(conversationContext, text, rawFiles.length)
+    setConversationContext(result.nextContext)
+
+    if (result.shouldClearFiles) {
+      setRawFiles([])
+      setAttachments([])
+      setSubmitted(false)
+    }
+
+    setTimeout(() => {
+      addMsg("ai", result.assistantMessage)
+      if (result.shouldOpenAttachmentPicker) {
+        fileInputRef.current?.click()
+      }
+      if (result.shouldSubmit) {
+        executeSubmit(result.nextContext.draft)
+      }
+    }, 600)
+  }
+
   // ── Mic / Voice Recording ────────────────────────────────────────────────
   function toggleRecording() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition
@@ -108,7 +144,7 @@ export function WarmChat() {
     }
 
     const rec = new SR()
-    rec.lang = "hi-IN"
+    rec.lang = conversationContext.language === 'ENGLISH' ? 'en-IN' : 'hi-IN'
     rec.interimResults = false
     rec.continuous = false
     recognitionRef.current = rec
@@ -117,14 +153,7 @@ export function WarmChat() {
 
     rec.onresult = (e) => {
       const spoken = e.results[0][0].transcript
-      addMsg("user", spoken, "Voice · just now")
-      setTranscript((prev) => (prev ? prev + " " + spoken : spoken))
-
-      // AI ack
-      setTimeout(() => {
-        const dept = detectDept(spoken)
-        addMsg("ai", `Samjha. "${spoken}" — yeh complaint ${dept} ko route ki ja rahi hai. Koi aur detail dena chahein?`)
-      }, 800)
+      handleUserInput(spoken, "Voice · just now")
     }
 
     rec.onerror = () => {
@@ -138,16 +167,7 @@ export function WarmChat() {
 
   // ── Keyboard text send ───────────────────────────────────────────────────
   function sendText() {
-    const text = typedText.trim()
-    if (!text) return
-    addMsg("user", text)
-    setTranscript((prev) => (prev ? prev + " " + text : text))
-    setTypedText("")
-
-    setTimeout(() => {
-      const dept = detectDept(text)
-      addMsg("ai", `Theek hai. "${text}" — yeh ${dept} ko bheja jaayega. Koi attachment (photo/video) add karna chahein?`)
-    }, 700)
+    handleUserInput(typedText)
   }
 
   // ── File Attachment ──────────────────────────────────────────────────────
@@ -155,61 +175,100 @@ export function WarmChat() {
     const files = Array.from(e.target.files || [])
     if (!files.length) return
 
+    const totalFiles = [...rawFiles, ...files]
+    setRawFiles(totalFiles)
     const items: AttachmentItem[] = files.map((f) => ({
       type: f.type.startsWith("video") ? "video" : "image",
       url: URL.createObjectURL(f),
       name: f.name,
     }))
     setAttachments((prev) => [...prev, ...items])
-    addMsg("ai", `${files.length} file(s) attach ho gayi. Ab "Confirm & Submit" dabayein complaint darz karne ke liye.`)
 
-    // Reset so same file can be re-selected
+    setConversationContext((prev) => {
+      const nextDraft = { ...prev.draft, hasAttachment: true }
+      const nextState: ConversationState = nextDraft.address ? 'FINAL_CONFIRMATION' : 'ADDRESS'
+      const lang = prev.language || 'HINGLISH'
+      const prompt = nextDraft.address
+        ? (lang === 'ENGLISH'
+            ? `${totalFiles.length} file(s) attached.\n\nComplaint Summary:\n• Problem: ${nextDraft.description}\n• Department: ${nextDraft.department}\n• Location: ${nextDraft.address}\n\nTap 'Confirm & Submit' or say 'submit'.`
+            : lang === 'HINDI'
+            ? `${totalFiles.length} फ़ाइल(एं) संलग्न की गईं।\n\nशिकायत विवरण:\n• समस्या: ${nextDraft.description}\n• विभाग: ${nextDraft.department}\n• स्थान: ${nextDraft.address}\n\nअब 'Confirm & Submit' दबाएं या 'submit' बोलें।`
+            : `${totalFiles.length} file(s) attach ho gayi.\n\nComplaint Summary:\n• Samasya: ${nextDraft.description}\n• Department: ${nextDraft.department}\n• Location: ${nextDraft.address}\n\nAb 'Confirm & Submit' dabayein ya 'submit' bolein.`)
+        : (lang === 'ENGLISH'
+            ? `${totalFiles.length} file(s) attached. Please provide the location or address (or say 'skip').`
+            : lang === 'HINDI'
+            ? `${totalFiles.length} फ़ाइल(एं) संलग्न की गईं। कृपया समस्या का स्थान या पता बताएं (या 'skip' कहें)।`
+            : `${totalFiles.length} file(s) attach ho gayi. Kripya samasya ka location ya address batayein (ya 'skip' kahein).`)
+
+      setTimeout(() => {
+        addMsg("ai", prompt)
+      }, 500)
+
+      return {
+        ...prev,
+        state: nextState,
+        draft: nextDraft,
+        pendingQuestion: prompt
+      }
+    })
+
     e.target.value = ""
   }
 
-  // ── Confirm & Submit ─────────────────────────────────────────────────────
-  function handleSubmit() {
+  // ── Confirm & Submit Execution ───────────────────────────────────────────
+  async function executeSubmit(draftToSubmit?: ComplaintDraft) {
     if (submitted) return
 
-    const text = transcript.trim() || typedText.trim()
+    const draft = draftToSubmit || conversationContext.draft
+    const text = draft.description.trim()
+    const lang = conversationContext.language || 'HINGLISH'
+
     if (!text && !attachments.length) {
-      addMsg("ai", "Pehle apni complaint batayein — voice se bolein ya type karein.")
+      addMsg("ai", lang === 'ENGLISH' ? "Please state your complaint first — via voice or text." : lang === 'HINDI' ? "पहले अपनी शिकायत बताएं — आवाज़ या टेक्स्ट से।" : "Pehle apni complaint batayein — voice se bolein ya type karein.")
       return
     }
 
-    const id = generateTicketId()
-    const now = formatDate(new Date())
-    const dept = detectDept(text)
+    const title = draft.title || text.slice(0, 60) || "Civic Complaint"
+    addMsg("ai", lang === 'ENGLISH' ? "Submitting complaint, please wait..." : lang === 'HINDI' ? "शिकायत दर्ज हो रही है, कृपया प्रतीक्षा करें..." : "Complaint submit ho rahi hai, kripya intezar karein...")
 
-    addComplaint({
-      id,
-      title: text.slice(0, 60) || "Complaint submitted",
-      department: dept,
-      icon: Droplet,
-      status: "Pending",
-      date: now.date,
-      time: now.time,
-      location: "Indore, Madhya Pradesh",
-      channel: attachments.length ? "Text" : "Voice",
-      transcript: text,
-      attachments,
-      workflowStatus: 'received',
-      activityLog: [
-        {
-          status: 'received',
-          label: 'Complaint Received',
-          officer: 'System',
-          timestamp: new Date().toISOString(),
-        },
-      ],
-      photos: [],
-    })
+    try {
+      const created = await addComplaint({
+        title,
+        description: text || "Attached evidence civic grievance.",
+        department: draft.department,
+        department_id: draft.department_id,
+        category: draft.category,
+        urgency: draft.urgency,
+        address: draft.address || undefined,
+        ward_zone: draft.ward_zone || undefined
+      })
 
-    setSubmitted(true)
-    addMsg(
-      "ai",
-      `✅ Complaint darz ho gayi! Ticket ID: ${id}\nDepartment: ${dept}\nTracking page pe status dekh sakte hain.`
-    )
+      if (created) {
+        if (rawFiles.length > 0 && uploadEvidence) {
+          try {
+            await uploadEvidence(created.dbId, rawFiles[0], 'INITIAL_LODGE')
+          } catch (uploadErr) {
+            console.warn('Initial evidence upload note:', uploadErr)
+          }
+        }
+
+        setSubmitted(true)
+        const successMsg = lang === 'ENGLISH'
+          ? `✅ Complaint registered! Ticket ID: ${created.id}\nDepartment: ${created.department}\nYou can track the status on the tracking page.`
+          : lang === 'HINDI'
+          ? `✅ शिकायत दर्ज हो गई! टिकट आईडी: ${created.id}\nविभाग: ${created.department}\nआप ट्रैकिंग पेज पर स्थिति देख सकते हैं।`
+          : `✅ Complaint darz ho gayi! Ticket ID: ${created.id}\nDepartment: ${created.department}\nTracking page pe status dekh sakte hain.`
+        addMsg("ai", successMsg)
+      } else {
+        addMsg("ai", lang === 'ENGLISH' ? "❌ Could not submit complaint. Please try again." : lang === 'HINDI' ? "❌ शिकायत दर्ज करने में त्रुटि हुई। कृपया पुनः प्रयास करें।" : "❌ Complaint submit karne mein samasya aayi. Kripya dubara koshish karein.")
+      }
+    } catch (err: any) {
+      addMsg("ai", `❌ Complaint submit nahi ho saki: ${err.message || "Server connection error"}`)
+    }
+  }
+
+  function handleSubmit() {
+    executeSubmit()
   }
 
   return (

@@ -1,35 +1,132 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import {
   Inbox, Clock, AlertTriangle, CheckCircle2, LayoutDashboard, ListFilter, BarChart3,
   Settings as SettingsIcon, Filter, ChevronDown, Bell, Lock, Palette, Globe, Shield, Building2,
-  User, ToggleLeft, ToggleRight
+  User, ToggleLeft, ToggleRight, Loader2
 } from 'lucide-react'
+import { useRouter } from 'next/navigation'
 import { WarmHeader } from './warm-header'
 import { WarmComplaintDetail } from './warm-complaint-detail'
 import { WarmAiAnalytics } from './warm-ai-analytics'
+import { useAuth } from '@/lib/auth-store'
+import { api } from '@/lib/api'
 import {
   COMPLAINTS, PRIORITY_CONFIG, STATUS_OPTIONS, OFFICERS, CURRENT_ADMIN,
-  type Complaint, type StatusKind, type PhotoEvidence, type ScheduledCall
+  type Complaint, type StatusKind, type PhotoEvidence, type ScheduledCall, type Officer,
+  transformBackendComplaintToAdmin
 } from '@/lib/admin-data'
 
 export function WarmAdminDashboard() {
+  const router = useRouter()
+  const { user, role, logout } = useAuth()
   const [currentTab, setCurrentTab] = useState<'dashboard' | 'live-queue' | 'analytics' | 'settings'>('dashboard')
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('All')
   const [wardFilter, setWardFilter] = useState<string>('All')
-  const [complaints, setComplaints] = useState<Complaint[]>(COMPLAINTS)
+  const [complaints, setComplaints] = useState<Complaint[]>([])
+  const [officers, setOfficers] = useState<Officer[]>(OFFICERS)
+  const [loading, setLoading] = useState<boolean>(true)
+  const [apiError, setApiError] = useState<string | null>(null)
   const [selectedComplaint, setSelectedComplaint] = useState<Complaint | null>(null)
   const [settingsTab, setSettingsTab] = useState<'profile' | 'notifications' | 'preferences' | 'security' | 'admin'>('profile')
 
-  // Settings state (mock)
+  // Settings state
   const [notifSettings, setNotifSettings] = useState({ newComplaint: true, slaWarning: true, escalation: true, resolution: false })
   const [prefSettings, setPrefSettings] = useState({ language: 'English', theme: 'Light', dateFormat: 'DD/MM/YYYY' })
 
+  // Live Data Fetching
+  const fetchComplaints = useCallback(async () => {
+    try {
+      setLoading(true)
+      setApiError(null)
+      const res = await api.get<{ data: any[] }>('/api/officer/complaints')
+      if (res.success && Array.isArray(res.data)) {
+        const transformed = res.data.map(transformBackendComplaintToAdmin)
+        setComplaints(transformed)
+      }
+    } catch (err: any) {
+      console.error('Failed to load complaints from backend:', err)
+      setApiError(err?.message || 'Failed to connect to grievances service.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  const fetchStaff = useCallback(async () => {
+    try {
+      const res = await api.get<{ data: any[] }>('/api/officer/staff')
+      if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+        const mapped: Officer[] = res.data.map((s: any) => ({
+          id: String(s.id),
+          name: s.name,
+          role: s.role,
+          department: s.department_name || 'Municipal Department',
+          designation: s.designation || (s.role === 'je' ? 'Junior Engineer' : s.role === 'karamchari' ? 'Field Worker' : 'Senior Officer'),
+          wardZone: s.ward_zone || 'Ward 14',
+          email: s.email || `${s.id}@awaaz.gov.in`
+        }))
+        setOfficers(mapped)
+      }
+    } catch {
+      // Keep initial officers if endpoint fails
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchComplaints()
+    fetchStaff()
+  }, [fetchComplaints, fetchStaff])
+
+  // Select complaint and pull fresh detail
+  const handleSelectComplaint = async (c: Complaint) => {
+    setSelectedComplaint(c)
+    const dbId = c.dbId || parseInt(c.id.replace(/\D/g, ''), 10)
+    if (dbId) {
+      try {
+        const res = await api.get<any>(`/api/officer/complaints/${dbId}`)
+        if (res.success && res.data) {
+          const d = res.data
+          setSelectedComplaint(prev => {
+            if (!prev || prev.id !== c.id) return prev
+            return {
+              ...prev,
+              status: d.status || prev.status,
+              activityLog: Array.isArray(d.history) && d.history.length > 0
+                ? d.history.map((h: any) => ({
+                    status: h.new_status as StatusKind,
+                    label: typeof h.new_status === 'string' && h.new_status
+  ? h.new_status.replace(/-/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())
+  : 'Unknown Status',
+                    officer: h.changed_by_name || 'Officer',
+                    timestamp: h.created_at
+                  }))
+                : prev.activityLog,
+              photos: Array.isArray(d.evidence) && d.evidence.length > 0
+                ? d.evidence.map((e: any) => ({
+                    url: e.file_url ? (e.file_url.startsWith('http') ? e.file_url : `${api.getBaseUrl()}${e.file_url}`) : (e.file_path ? `${api.getBaseUrl()}${e.file_path}` : e.url),
+                    timestamp: e.created_at,
+                    uploadedBy: e.uploaded_by_role || (e.stage === 'INITIAL_LODGE' ? 'Citizen' : 'Staff Officer'),
+                    aiVerdict: e.photo_ai_status && e.photo_ai_status !== 'AI_UNAVAILABLE' && e.photo_ai_status !== 'PENDING_AI' ? {
+                      match: e.photo_ai_status === 'VERIFIED_DEFECT_PERSISTS' || e.photo_ai_status === 'VERIFIED_CLEAN',
+                      confidence: e.photo_ai_confidence != null ? Math.round(Number(e.photo_ai_confidence) * 100) : 80,
+                      suggestion: e.photo_ai_message || (e.photo_ai_status === 'VERIFIED_DEFECT_PERSISTS' ? 'Defect verified by multimodal AI.' : 'Clean state verified by multimodal AI.')
+                    } : undefined
+                  }))
+                : prev.photos
+            }
+          })
+        }
+      } catch (err) {
+        console.warn('Could not load detailed complaint history:', err)
+      }
+    }
+  }
+
   // Today's date
   const today = new Date().toISOString().split('T')[0]
-  const todaysPending = complaints.filter(c => c.date === today && c.status !== 'completed' && c.status !== 'feedback-pending')
+  const todaysPending = complaints.filter(c => c.date === today && c.status !== 'completed' && c.status !== 'feedback-pending' && c.status !== 'closed')
 
   // Unique wards from data
   const allWards = [...new Set(complaints.map(c => c.location))]
@@ -48,8 +145,8 @@ export function WarmAdminDashboard() {
       c.date.includes(q)
 
     const matchesStatus = statusFilter === 'All' ||
-      (statusFilter === 'Pending' && c.status !== 'completed') ||
-      (statusFilter === 'Completed' && c.status === 'completed') ||
+      (statusFilter === 'Pending' && c.status !== 'completed' && c.status !== 'closed') ||
+      (statusFilter === 'Completed' && (c.status === 'completed' || c.status === 'closed')) ||
       (statusFilter === 'SLA' && c.slaHoursLeft < 0) ||
       c.status === statusFilter
 
@@ -59,62 +156,125 @@ export function WarmAdminDashboard() {
   })
 
   // ─── Actions ──────────────────────────────────────────────────────────
-  const handleStatusChange = (id: string, newStatus: StatusKind) => {
-    setComplaints(prev => prev.map(c => {
-      if (c.id !== id) return c
-      const newEntry = { status: newStatus, label: newStatus.replace(/-/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()), officer: CURRENT_ADMIN.name, timestamp: new Date().toISOString() }
-      return { ...c, status: newStatus, activityLog: [...c.activityLog, newEntry] }
-    }))
-    if (selectedComplaint?.id === id) {
-      setSelectedComplaint(prev => prev ? { ...prev, status: newStatus } : null)
+  const handleStatusChange = async (id: string, newStatus: StatusKind, isOverride?: boolean, reason?: string) => {
+    const target = complaints.find(c => c.id === id)
+    const dbId = target?.dbId || parseInt(id.replace(/\D/g, ''), 10)
+    if (!dbId) return
+
+    try {
+      if (isOverride && role === 'admin') {
+        await api.put(`/api/admin/complaints/${dbId}/status`, {
+          status: newStatus,
+          reason: reason || 'Emergency override approved by Administrator',
+          is_emergency_override: true
+        })
+      } else if (role === 'admin') {
+        await api.put(`/api/admin/complaints/${dbId}/status`, {
+          status: newStatus,
+          reason: reason || 'Status transitioned by Administrator'
+        })
+      } else {
+        await api.put(`/api/officer/complaints/${dbId}/status`, {
+          status: newStatus,
+          notes: `Operational state updated to ${newStatus}`
+        })
+      }
+
+      await fetchComplaints()
+      if (selectedComplaint?.id === id) {
+        setSelectedComplaint(prev => prev ? { ...prev, status: newStatus } : null)
+      }
+    } catch (err: any) {
+      alert(`Status update rejected: ${err?.message || 'Server error'}`)
     }
   }
 
-  const handleAssignJE = (id: string, officerId: string) => {
-    setComplaints(prev => prev.map(c => {
-      if (c.id !== id) return c
-      const je = OFFICERS.find(o => o.id === officerId)
-      const newEntry = { status: 'assigned-je' as StatusKind, label: 'Assigned to JE', officer: CURRENT_ADMIN.name, timestamp: new Date().toISOString() }
-      return { ...c, assignedJE: officerId, status: 'assigned-je', activityLog: [...c.activityLog, newEntry] }
-    }))
-    refreshSelected(id)
+  const handleAssignJE = async (id: string, officerId: string) => {
+    const target = complaints.find(c => c.id === id)
+    const dbId = target?.dbId || parseInt(id.replace(/\D/g, ''), 10)
+    if (!dbId) return
+
+    try {
+      const endpoint = role === 'admin' ? `/api/admin/complaints/${dbId}/assign` : `/api/officer/complaints/${dbId}/assign`
+      await api.post(endpoint, {
+        assigned_to: parseInt(officerId, 10),
+        assignment_type: 'PRIMARY',
+        notes: 'Assigned to Junior Engineer'
+      })
+      await fetchComplaints()
+      if (selectedComplaint?.id === id) {
+        setSelectedComplaint(prev => prev ? { ...prev, assignedJE: officerId, status: 'assigned-je' } : null)
+      }
+    } catch (err: any) {
+      alert(`Assignment failed: ${err?.message || 'Server error'}`)
+    }
   }
 
-  const handleAssignKaramchari = (id: string, officerId: string) => {
-    setComplaints(prev => prev.map(c => {
-      if (c.id !== id) return c
-      const newEntry = { status: 'assigned-field' as StatusKind, label: 'Field Assigned', officer: OFFICERS.find(o => o.id === c.assignedJE)?.name || 'JE', timestamp: new Date().toISOString() }
-      return { ...c, assignedKaramchari: officerId, status: 'assigned-field', activityLog: [...c.activityLog, newEntry] }
-    }))
-    refreshSelected(id)
+  const handleAssignKaramchari = async (id: string, officerId: string) => {
+    const target = complaints.find(c => c.id === id)
+    const dbId = target?.dbId || parseInt(id.replace(/\D/g, ''), 10)
+    if (!dbId) return
+
+    try {
+      const endpoint = role === 'admin' ? `/api/admin/complaints/${dbId}/assign` : `/api/officer/complaints/${dbId}/assign`
+      await api.post(endpoint, {
+        assigned_to: parseInt(officerId, 10),
+        assignment_type: 'FIELD_ASSIST',
+        notes: 'Field worker assigned for resolution'
+      })
+      await fetchComplaints()
+      if (selectedComplaint?.id === id) {
+        setSelectedComplaint(prev => prev ? { ...prev, assignedKaramchari: officerId, status: 'assigned-field' } : null)
+      }
+    } catch (err: any) {
+      alert(`Assignment failed: ${err?.message || 'Server error'}`)
+    }
   }
 
   const handlePhotoUpload = (id: string, photo: PhotoEvidence) => {
     setComplaints(prev => prev.map(c => {
       if (c.id !== id) return c
-      const newStatus: StatusKind = photo.aiVerdict?.match && photo.aiVerdict.confidence > 80 ? 'senior-review' : 'photo-uploaded'
-      const entries = [
-        { status: 'photo-uploaded' as StatusKind, label: 'Photo Uploaded', officer: photo.uploadedBy, timestamp: photo.timestamp },
-        ...(newStatus === 'senior-review' ? [{ status: 'senior-review' as StatusKind, label: 'Auto: AI Approved → Senior Review', officer: 'AI System', timestamp: new Date().toISOString() }] : []),
-      ]
-      return { ...c, photos: [...c.photos, photo], status: newStatus, activityLog: [...c.activityLog, ...entries] }
+      return { ...c, photos: [...c.photos, photo] }
     }))
-    refreshSelected(id)
+    if (selectedComplaint?.id === id) {
+      setSelectedComplaint(prev => prev ? { ...prev, photos: [...prev.photos, photo] } : null)
+    }
+  }
+
+  const handlePhotoUploadFile = async (id: string, file: File) => {
+    const target = complaints.find(c => c.id === id)
+    const dbId = target?.dbId || parseInt(id.replace(/\D/g, ''), 10)
+    if (!dbId) return
+
+    const formData = new FormData()
+    formData.append('evidence', file)
+    formData.append('stage', 'FIELD_INSPECTION')
+    formData.append('caption', 'Field evidence uploaded via Officer Console')
+
+    const res = await api.postFormData<any>(`/api/officer/complaints/${dbId}/evidence`, formData)
+    if (res.success) {
+      await fetchComplaints()
+      if (selectedComplaint?.id === id) {
+        const newPhoto: PhotoEvidence = {
+          url: res.data?.file_path ? `${api.getBaseUrl()}${res.data.file_path}` : URL.createObjectURL(file),
+          timestamp: new Date().toISOString(),
+          uploadedBy: user?.name || 'Staff'
+        }
+        setSelectedComplaint(prev => prev ? { ...prev, photos: [...prev.photos, newPhoto] } : null)
+      }
+    }
   }
 
   const handleScheduleCall = (id: string, call: ScheduledCall) => {
     setComplaints(prev => prev.map(c => c.id === id ? { ...c, scheduledCall: call } : c))
-    refreshSelected(id)
+    if (selectedComplaint?.id === id) {
+      setSelectedComplaint(prev => prev ? { ...prev, scheduledCall: call } : null)
+    }
   }
 
-  const refreshSelected = (id: string) => {
-    setTimeout(() => {
-      setComplaints(prev => {
-        const updated = prev.find(c => c.id === id)
-        if (updated) setSelectedComplaint({ ...updated })
-        return prev
-      })
-    }, 50)
+  const handleLogout = async () => {
+    await logout()
+    router.push('/login')
   }
 
   // Status badge color helper
@@ -274,7 +434,7 @@ export function WarmAdminDashboard() {
                   </thead>
                   <tbody className="divide-y divide-[#EAE5D9] text-sm">
                     {todaysPending.length > 0 ? todaysPending.map(c => (
-                      <tr key={c.id} onClick={() => setSelectedComplaint(c)} className="hover:bg-gray-50/50 transition-colors cursor-pointer">
+                      <tr key={c.id} onClick={() => handleSelectComplaint(c)} className="hover:bg-gray-50/50 transition-colors cursor-pointer">
                         <td className="p-4 font-bold text-[#2E6F65]">{c.id}</td>
                         <td className="p-4 text-gray-900">{c.citizen}</td>
                         <td className="p-4 text-gray-600 max-w-xs truncate">{c.intent}</td>
@@ -352,16 +512,16 @@ export function WarmAdminDashboard() {
                   <tbody className="divide-y divide-[#EAE5D9] text-sm">
                     {filteredComplaints.length > 0 ? (
                       filteredComplaints.map(c => (
-                        <tr key={c.id} onClick={() => setSelectedComplaint(c)} className="hover:bg-gray-50/50 transition-colors cursor-pointer">
+                        <tr key={c.id} onClick={() => handleSelectComplaint(c)} className="hover:bg-gray-50/50 transition-colors cursor-pointer">
                           <td className="p-4 font-bold text-[#2E6F65]">{c.id}</td>
                           <td className="p-4 text-gray-900">{c.citizen}</td>
                           <td className="p-4 text-gray-600 max-w-xs truncate">{c.intent}</td>
                           <td className="p-4 text-gray-600">{c.department}</td>
                           <td className="p-4 text-gray-600 text-xs">
                             {c.assignedKaramchari
-                              ? OFFICERS.find(o => o.id === c.assignedKaramchari)?.name
+                              ? (officers.find(o => o.id === c.assignedKaramchari)?.name || c.assignedKaramchari)
                               : c.assignedJE
-                              ? OFFICERS.find(o => o.id === c.assignedJE)?.name
+                              ? (officers.find(o => o.id === c.assignedJE)?.name || c.assignedJE)
                               : '—'}
                           </td>
                           <td className="p-4">
@@ -385,7 +545,7 @@ export function WarmAdminDashboard() {
           )}
 
           {/* ═══════ ANALYTICS TAB ═══════ */}
-          {currentTab === 'analytics' && <WarmAiAnalytics />}
+          {currentTab === 'analytics' && <WarmAiAnalytics complaints={complaints} />}
 
           {/* ═══════ SETTINGS TAB ═══════ */}
           {currentTab === 'settings' && (
@@ -420,20 +580,20 @@ export function WarmAdminDashboard() {
               {settingsTab === 'profile' && (
                 <div className="bg-white p-6 rounded-2xl border border-[#EAE5D9] shadow-sm max-w-lg space-y-4">
                   {[
-                    { label: 'Officer Name', value: CURRENT_ADMIN.name },
-                    { label: 'Officer ID', value: CURRENT_ADMIN.id },
-                    { label: 'Department', value: CURRENT_ADMIN.department },
-                    { label: 'Designation', value: CURRENT_ADMIN.designation },
-                    { label: 'Ward / Zone', value: CURRENT_ADMIN.wardZone },
-                    { label: 'Email', value: CURRENT_ADMIN.email },
+                    { label: 'Staff Name', value: user?.name || CURRENT_ADMIN.name },
+                    { label: 'Staff / User ID', value: String(user?.id || CURRENT_ADMIN.id) },
+                    { label: 'Assigned Role', value: (role || user?.role || 'staff').toUpperCase() },
+                    { label: 'Department', value: user?.department_name || CURRENT_ADMIN.department },
+                    { label: 'Phone', value: user?.phone || 'Not provided' },
+                    { label: 'Email', value: user?.email || CURRENT_ADMIN.email },
                   ].map(field => (
                     <div key={field.label}>
                       <label className="block text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">{field.label}</label>
-                      <input type="text" defaultValue={field.value} className="w-full p-3 rounded-xl border border-[#EAE5D9] text-sm bg-gray-50" />
+                      <input type="text" readOnly defaultValue={field.value} className="w-full p-3 rounded-xl border border-[#EAE5D9] text-sm bg-gray-50" />
                     </div>
                   ))}
-                  <button className="px-5 py-2.5 bg-[#2E6F65] text-white rounded-xl text-sm font-bold shadow-sm">
-                    Save Changes
+                  <button onClick={handleLogout} className="px-5 py-2.5 bg-red-600 text-white rounded-xl text-sm font-bold shadow-sm hover:bg-red-700 transition-colors">
+                    Log Out of Console
                   </button>
                 </div>
               )}
@@ -568,11 +728,14 @@ export function WarmAdminDashboard() {
       {selectedComplaint && (
         <WarmComplaintDetail
           complaint={selectedComplaint}
+          officers={officers}
+          userRole={role || 'admin'}
           onClose={() => setSelectedComplaint(null)}
           onStatusChange={handleStatusChange}
           onAssignJE={handleAssignJE}
           onAssignKaramchari={handleAssignKaramchari}
           onPhotoUpload={handlePhotoUpload}
+          onPhotoUploadFile={handlePhotoUploadFile}
           onScheduleCall={handleScheduleCall}
         />
       )}

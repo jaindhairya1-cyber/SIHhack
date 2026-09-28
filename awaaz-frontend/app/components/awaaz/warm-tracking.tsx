@@ -198,10 +198,20 @@ function DetailSheet({
 
 // ─── Main component ───────────────────────────────────────────────────────────
 export function WarmTracking() {
-  const { complaints, submitFeedback } = useComplaints()
+  const { complaints, submitFeedback, fetchComplaintHistory } = useComplaints()
   const searchParams = useSearchParams()
 
   const [selected, setSelected] = useState<ComplaintItem | null>(null)
+
+  const handleSelectComplaint = async (c: ComplaintItem) => {
+    setSelected(c)
+    if (c.dbId && fetchComplaintHistory) {
+      const history = await fetchComplaintHistory(c.dbId)
+      if (history && history.length > 0) {
+        setSelected(prev => (prev && prev.id === c.id ? { ...prev, activityLog: history } : prev))
+      }
+    }
+  }
 
   // Handle URL deep-link: ?id=AWZ-xxx or ?filter=active|resolved
   useEffect(() => {
@@ -210,7 +220,7 @@ export function WarmTracking() {
 
     if (id) {
       const found = complaints.find((c) => c.id === id)
-      if (found) setSelected(found)
+      if (found) handleSelectComplaint(found)
     } else if (filter === "active") {
       // scroll to active section — just ensure no sheet open
       setSelected(null)
@@ -273,7 +283,7 @@ export function WarmTracking() {
                   <li key={c.id}>
                     <button
                       type="button"
-                      onClick={() => setSelected(c)}
+                      onClick={() => handleSelectComplaint(c)}
                       className="flex w-full items-center gap-3 rounded-3xl bg-awaaz-surface p-4 text-left shadow-[0_16px_36px_-24px_rgba(47,47,52,0.5)]"
                     >
                       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-awaaz-yellow/25 text-awaaz-orange">
@@ -314,7 +324,7 @@ export function WarmTracking() {
                   <li key={c.id}>
                     <button
                       type="button"
-                      onClick={() => setSelected(c)}
+                      onClick={() => handleSelectComplaint(c)}
                       className="flex w-full items-center gap-3 rounded-3xl bg-awaaz-surface/70 p-4 text-left"
                     >
                       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-awaaz-resolved text-awaaz-resolved-foreground">
@@ -346,7 +356,17 @@ export function WarmTracking() {
 
       {/* ── Detail Bottom Sheet ─────────────────────────────────────── */}
       {selected && (
-        <DetailSheet complaint={selected} onClose={() => setSelected(null)} onSubmitFeedback={submitFeedback} />
+        <DetailSheet
+          complaint={selected}
+          onClose={() => setSelected(null)}
+          onSubmitFeedback={async (id, fb) => {
+            const target = complaints.find(c => c.id === id)
+            if (target && submitFeedback) {
+              await submitFeedback(target.dbId, fb)
+              setSelected(null)
+            }
+          }}
+        />
       )}
     </div>
   )

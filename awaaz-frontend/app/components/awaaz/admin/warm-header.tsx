@@ -5,6 +5,8 @@ import { Search, Bell, User, LogOut, Settings, ShieldCheck, X, Globe, Mail, MapP
 import { useRouter } from 'next/navigation'
 import { CURRENT_ADMIN } from '@/lib/admin-data'
 
+import { useAuth } from '@/lib/auth-store'
+
 const LANGUAGES = ['English', 'हिन्दी', 'मराठी', 'తెలుగు', 'தமிழ்', 'বাংলা']
 
 export function WarmHeader({
@@ -21,16 +23,16 @@ export function WarmHeader({
   const [showLangMenu, setShowLangMenu] = useState(false)
   const [selectedLang, setSelectedLang] = useState('English')
   const router = useRouter()
+  const { user, role, logout } = useAuth()
 
-  // Use notification store data passed via props or from context
+  // Notification items
   const notifications = [
-    { id: 1, text: 'New high-priority complaint AWZ-2K5-8807 received.', time: '7:40 AM', read: false },
-    { id: 2, text: 'SLA deadline approaching for AWZ-2K5-8795 (2h left).', time: '8:00 AM', read: false },
-    { id: 3, text: 'Citizen not satisfied with AWZ-2K5-8790. Re-review required.', time: '9:00 AM', read: true },
+    { id: 1, text: 'Active grievances loaded from municipal system.', time: 'Live', read: true },
   ]
-  const unreadCount = notifications.filter(n => !n.read).length
+  const unreadCount = 0
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await logout()
     router.push('/login')
   }
 
@@ -40,7 +42,12 @@ export function WarmHeader({
     setShowLangMenu(false)
   }
 
-  const admin = CURRENT_ADMIN
+  const adminName = user?.name || CURRENT_ADMIN.name
+  const adminDept = user?.department_name || CURRENT_ADMIN.department
+  const adminId = user?.id ? String(user.id) : CURRENT_ADMIN.id
+  const adminRole = role || user?.role || 'admin'
+  const adminEmail = user?.email || CURRENT_ADMIN.email
+  const initials = adminName.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase() || 'OF'
 
   return (
     <header className="h-16 border-b border-[#EAE5D9] bg-[#FDFBF7] px-6 flex items-center justify-between gap-4 relative">
@@ -125,11 +132,11 @@ export function WarmHeader({
             className="flex items-center gap-2 pl-3 border-l border-[#EAE5D9] cursor-pointer py-1 px-2 rounded-xl hover:bg-gray-100 transition-colors"
           >
             <div className="w-8 h-8 rounded-full bg-[#E5A040] text-white font-bold flex items-center justify-center text-xs">
-              AV
+              {initials}
             </div>
             <div className="hidden sm:block text-left">
-              <p className="text-xs font-bold leading-tight">{admin.name}</p>
-              <p className="text-[10px] text-gray-500">{admin.department}</p>
+              <p className="text-xs font-bold leading-tight">{adminName}</p>
+              <p className="text-[10px] text-gray-500">{adminDept}</p>
             </div>
           </div>
 
@@ -137,10 +144,10 @@ export function WarmHeader({
             <div className="absolute right-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-[#EAE5D9] p-4 z-50">
               {/* Avatar + Name */}
               <div className="flex items-center gap-3 pb-3 border-b border-[#EAE5D9] mb-3">
-                <div className="w-10 h-10 rounded-full bg-[#E5A040] text-white font-bold flex items-center justify-center text-sm">AV</div>
+                <div className="w-10 h-10 rounded-full bg-[#E5A040] text-white font-bold flex items-center justify-center text-sm">{initials}</div>
                 <div>
-                  <p className="font-bold text-sm text-gray-900">{admin.name}</p>
-                  <p className="text-[11px] text-gray-500 flex items-center gap-1"><ShieldCheck size={12} className="text-[#2E6F65]" /> {admin.role === 'senior' ? 'Senior Officer' : 'Officer'}</p>
+                  <p className="font-bold text-sm text-gray-900">{adminName}</p>
+                  <p className="text-[11px] text-gray-500 flex items-center gap-1"><ShieldCheck size={12} className="text-[#2E6F65]" /> {adminRole.toUpperCase()}</p>
                 </div>
               </div>
 
@@ -149,36 +156,29 @@ export function WarmHeader({
                 <div className="flex items-center gap-2.5">
                   <Hash size={12} className="text-gray-400 shrink-0" />
                   <div>
-                    <p className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Officer ID</p>
-                    <p className="text-xs font-medium text-gray-900">{admin.id}</p>
+                    <p className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">User ID</p>
+                    <p className="text-xs font-medium text-gray-900">{adminId}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <Briefcase size={12} className="text-gray-400 shrink-0" />
                   <div>
-                    <p className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Designation</p>
-                    <p className="text-xs font-medium text-gray-900">{admin.designation}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2.5">
-                  <MapPin size={12} className="text-gray-400 shrink-0" />
-                  <div>
-                    <p className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Ward / Zone</p>
-                    <p className="text-xs font-medium text-gray-900">{admin.wardZone}</p>
+                    <p className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Role / Department</p>
+                    <p className="text-xs font-medium text-gray-900">{adminDept}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <Mail size={12} className="text-gray-400 shrink-0" />
                   <div>
                     <p className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Email</p>
-                    <p className="text-xs font-medium text-gray-900">{admin.email}</p>
+                    <p className="text-xs font-medium text-gray-900">{adminEmail}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <Clock size={12} className="text-gray-400 shrink-0" />
                   <div>
                     <p className="text-[9px] uppercase tracking-wider text-gray-400 font-bold">Last Login</p>
-                    <p className="text-xs font-medium text-gray-900">{admin.lastLogin}</p>
+                    <p className="text-xs font-medium text-gray-900">{CURRENT_ADMIN.lastLogin}</p>
                   </div>
                 </div>
               </div>
