@@ -97,7 +97,7 @@ npm run dev
 | Role | Interface | Login Method | Identifier | Password / OTP |
 | :--- | :--- | :--- | :--- | :--- |
 | **Citizen** | Citizen Portal (`/login` → `/`) | Mobile OTP | `9876543210` | Dev OTP: `123456` |
-| **Admin** | Officer Console (`/admin`) | Email & Password | `admin@awaaz.indore.gov.in` | `Admin@12345` |
+| **Admin** | Officer Console (`/admin`) | Email & Password | `admin@awaaz.com` | `AwaazAdmin@2026` |
 | **Senior Officer** | Officer Console (`/admin`) | Email & Password | `senior.pwd@awaaz.indore.gov.in` | `Officer@12345` |
 | **Junior Engineer (JE)** | Officer Console (`/admin`) | Email & Password | `je.zone1@awaaz.indore.gov.in` | `Officer@12345` |
 | **Karamchari (Field)** | Officer Console (`/admin`) | Email & Password | `karamchari.zone1@awaaz.indore.gov.in` | `Officer@12345` |
